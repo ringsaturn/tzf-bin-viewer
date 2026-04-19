@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TZF Binary Viewer</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.css"/>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js"></script>
+  <script src="https://unpkg.com/protomaps-leaflet@5.0.0/dist/protomaps-leaflet.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { display: flex; height: 100vh; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; background: #0f0f1a; color: #e0e0e0; overflow: hidden; }
+
+    /* ── Sidebar ── */
+    #sidebar {
+      width: 260px; min-width: 260px;
+      background: #12121f;
+      border-right: 1px solid #1e1e3a;
+      display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+    #sidebar-header {
+      padding: 14px 16px 12px;
+      border-bottom: 1px solid #1e1e3a;
+    }
+    #sidebar-header h1 { font-size: 14px; font-weight: 700; color: #c4b5fd; letter-spacing: 0.02em; }
+    #sidebar-header p  { font-size: 11px; color: #6b7280; margin-top: 2px; }
+
+    #file-info {
+      padding: 10px 16px;
+      border-bottom: 1px solid #1e1e3a;
+      font-size: 11px;
+    }
+    #file-info .row { display: flex; justify-content: space-between; margin-bottom: 3px; }
+    #file-info .key { color: #6b7280; }
+    #file-info .val { color: #e0e0e0; font-weight: 500; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+    #file-info .val.format { color: #a78bfa; }
+
+    #search-wrap { padding: 8px 12px; border-bottom: 1px solid #1e1e3a; }
+    #search {
+      width: 100%; padding: 5px 8px;
+      background: #1a1a2e; border: 1px solid #2d2d4e; border-radius: 5px;
+      color: #e0e0e0; font-size: 11px; outline: none;
+    }
+    #search::placeholder { color: #4b5563; }
+    #search:focus { border-color: #7c3aed; }
+
+    #tz-list { flex: 1; overflow-y: auto; padding: 4px 0; }
+    #tz-list::-webkit-scrollbar { width: 4px; }
+    #tz-list::-webkit-scrollbar-track { background: transparent; }
+    #tz-list::-webkit-scrollbar-thumb { background: #2d2d4e; border-radius: 2px; }
+
+    .tz-item {
+      display: flex; align-items: center; gap: 8px;
+      padding: 5px 12px; cursor: pointer; font-size: 11px;
+      transition: background 0.1s;
+    }
+    .tz-item:hover { background: #1e1e3a; }
+    .tz-item.active { background: #2d1a5e; }
+    .tz-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; opacity: 0.85; }
+    .tz-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d1d5db; }
+    .tz-count { font-size: 10px; color: #4b5563; flex-shrink: 0; }
+
+    #open-btn {
+      margin: 10px 12px;
+      padding: 7px 12px;
+      background: #4c1d95; border: none; border-radius: 6px;
+      color: #e9d5ff; font-size: 11px; font-weight: 600; cursor: pointer;
+      transition: background 0.15s;
+    }
+    #open-btn:hover { background: #6d28d9; }
+
+    /* ── Map area ── */
+    #map-wrap { flex: 1; position: relative; }
+    #map { width: 100%; height: 100%; }
+
+    /* ── Drop overlay ── */
+    #drop-overlay {
+      position: absolute; inset: 0; z-index: 2000;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: rgba(15, 15, 26, 0.88);
+      transition: background 0.15s, border 0.15s;
+      pointer-events: auto;
+    }
+    #drop-overlay.drag-over { background: rgba(109, 40, 217, 0.25); }
+    #drop-overlay.hidden { display: none; }
+    #drop-overlay .drop-icon { font-size: 52px; margin-bottom: 16px; line-height: 1; }
+    #drop-overlay h2 { font-size: 18px; font-weight: 700; color: #c4b5fd; margin-bottom: 8px; }
+    #drop-overlay p  { font-size: 12px; color: #6b7280; text-align: center; line-height: 1.6; }
+    #drop-overlay .formats {
+      margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 380px;
+    }
+    #drop-overlay .fmt-tag {
+      padding: 3px 8px; border-radius: 4px;
+      background: #1e1e3a; border: 1px solid #2d2d4e;
+      font-size: 10px; font-family: monospace; color: #a78bfa;
+    }
+
+    /* ── Loading spinner ── */
+    #loading {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      z-index: 1999; display: none;
+      background: #12121f; border: 1px solid #2d2d4e; border-radius: 10px;
+      padding: 16px 24px; text-align: center;
+    }
+    #loading .spinner {
+      width: 28px; height: 28px; border: 3px solid #2d2d4e; border-top-color: #7c3aed;
+      border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto 10px;
+    }
+    #loading p { font-size: 12px; color: #9ca3af; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Tooltip ── */
+    .tz-tooltip {
+      background: #12121f !important; border: 1px solid #2d2d4e !important;
+      color: #e0e0e0 !important; font-size: 12px !important; font-weight: 600 !important;
+      padding: 5px 10px !important; border-radius: 6px !important;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4) !important;
+    }
+    .tz-tooltip::before { display: none !important; }
+
+    /* Leaflet controls */
+    .leaflet-control-zoom a { background: #12121f !important; color: #c4b5fd !important; border-color: #2d2d4e !important; }
+    .leaflet-control-zoom a:hover { background: #1e1e3a !important; }
+    .leaflet-control-attribution { background: rgba(15,15,26,0.75) !important; color: #4b5563 !important; font-size: 9px !important; }
+    .leaflet-control-attribution a { color: #6b7280 !important; }
+
+    #file-input { display: none; }
+  </style>
+</head>
+<body>
+  <div id="sidebar">
+    <div id="sidebar-header">
+      <h1>TZF Binary Viewer</h1>
+      <p>Visualize timezone boundary files</p>
+    </div>
+    <div id="file-info">
+      <div class="row"><span class="key">File</span><span class="val" id="fi-name">—</span></div>
+      <div class="row"><span class="key">Format</span><span class="val format" id="fi-format">—</span></div>
+      <div class="row"><span class="key">Version</span><span class="val" id="fi-version">—</span></div>
+      <div class="row"><span class="key">Timezones</span><span class="val" id="fi-tz-count">—</span></div>
+      <div class="row"><span class="key">Polygons</span><span class="val" id="fi-poly-count">—</span></div>
+    </div>
+    <div id="search-wrap">
+      <input id="search" type="text" placeholder="Search timezones…" autocomplete="off"/>
+    </div>
+    <div id="tz-list"></div>
+    <button id="open-btn">Open file…</button>
+    <input id="file-input" type="file" accept=".bin"/>
+  </div>
+
+  <div id="map-wrap">
+    <div id="map"></div>
+
+    <div id="drop-overlay">
+      <div class="drop-icon">🌍</div>
+      <h2>Drop a TZF binary file</h2>
+      <p>Drag any TZF binary onto this area to visualise timezone boundaries.</p>
+      <div class="formats">
+        <span class="fmt-tag">.bin</span>
+        <span class="fmt-tag">.reduce.bin</span>
+        <span class="fmt-tag">.topology.bin</span>
+        <span class="fmt-tag">.compress.bin</span>
+        <span class="fmt-tag">.topo.bin</span>
+        <span class="fmt-tag">.compress.topo.bin</span>
+        <span class="fmt-tag">.preindex.bin</span>
+      </div>
+    </div>
+
+    <div id="loading">
+      <div class="spinner"></div>
+      <p id="loading-msg">Parsing…</p>
+    </div>
+  </div>
+
+  <script>
+  // ──────────────────────────────────────────────────────────────
+  // 1. Map initialisation
+  // ──────────────────────────────────────────────────────────────
+  const WORLD_BOUNDS = L.latLngBounds([[-90, -180], [90, 180]]);
+  const map = L.map('map', {
+    zoomControl: true,
+    attributionControl: true,
+    maxBounds: WORLD_BOUNDS,
+    maxBoundsViscosity: 1.0,
+    minZoom: 2,
+  }).setView([20, 10], 2);
+
+  try {
+    protomapsL.leafletLayer({
+      url: 'https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=46ca3ff4a4935013',
+      flavor: 'dark',
+    }).addTo(map);
+  } catch (e) {
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors',
+      opacity: 0.5,
+    }).addTo(map);
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 2. Protobuf manual decoder
+  // ──────────────────────────────────────────────────────────────
+  class PBReader {
+    constructor(buf) {
+      this.buf = (buf instanceof Uint8Array) ? buf : new Uint8Array(buf);
+      this.pos = 0;
+    }
+    get done() { return this.pos >= this.buf.length; }
+    readByte() { return this.buf[this.pos++]; }
+    readVarint() {
+      let v = 0, shift = 0, b;
+      do { b = this.readByte(); v |= (b & 0x7f) << shift; shift += 7; } while (b & 0x80);
+      return v >>> 0;
+    }
+    readInt32() { return this.readVarint() | 0; }
+    readFloat32() {
+      const f = new DataView(this.buf.buffer, this.buf.byteOffset + this.pos, 4).getFloat32(0, true);
+      this.pos += 4; return f;
+    }
+    readBool() { return this.readVarint() !== 0; }
+    readBytes() {
+      const len = this.readVarint(), s = this.pos; this.pos += len;
+      return this.buf.subarray(s, s + len);
+    }
+    readString() { return new TextDecoder().decode(this.readBytes()); }
+    readTag() { const v = this.readVarint(); return { field: v >>> 3, wire: v & 7 }; }
+    sub() { const len = this.readVarint(), s = this.pos; this.pos += len; return new PBReader(this.buf.subarray(s, s + len)); }
+    skip(wire) {
+      if (wire === 0) this.readVarint();
+      else if (wire === 1) this.pos += 8;
+      else if (wire === 2) this.pos += this.readVarint();
+      else if (wire === 5) this.pos += 4;
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 3. Message parsers
+  // ──────────────────────────────────────────────────────────────
+  function parsePoint(r) {
+    let lng = 0, lat = 0;
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 5) lng = r.readFloat32();
+      else if (field === 2 && wire === 5) lat = r.readFloat32();
+      else r.skip(wire);
+    }
+    return [lng, lat];
+  }
+
+  function parsePolygon(r) {
+    const pts = [], holes = [];
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) pts.push(parsePoint(r.sub()));
+      else if (field === 2 && wire === 2) holes.push(parsePolygon(r.sub()));
+      else r.skip(wire);
+    }
+    return { pts, holes };
+  }
+
+  function parseTimezone(r) {
+    const polys = []; let name = '';
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) polys.push(parsePolygon(r.sub()));
+      else if (field === 2 && wire === 2) name = r.readString();
+      else r.skip(wire);
+    }
+    return { name, polys };
+  }
+
+  function parseTimezones(buf) {
+    const r = new PBReader(buf);
+    const tzs = []; let version = '';
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) tzs.push(parseTimezone(r.sub()));
+      else if (field === 3 && wire === 2) version = r.readString();
+      else r.skip(wire);
+    }
+    return { type: 'Timezones', version, tzs };
+  }
+
+  // ── Polyline decoder (twpayne/go-polyline: [lng,lat] pairs, 1e5 precision) ──
+  function decodePolyline(bytes) {
+    const coords = []; let i = 0, curLng = 0, curLat = 0;
+    while (i < bytes.length) {
+      let res = 0, shift = 0, b;
+      do { b = bytes[i++] - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      curLng += (res & 1) ? ~(res >> 1) : (res >> 1);
+      res = 0; shift = 0;
+      do { b = bytes[i++] - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      curLat += (res & 1) ? ~(res >> 1) : (res >> 1);
+      coords.push([curLng / 1e5, curLat / 1e5]);
+    }
+    return coords;
+  }
+
+  // ── CompressedTimezones ──
+  function parseCompressedPolygon(r) {
+    let pts = []; const holes = [];
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) pts = decodePolyline(r.readBytes());
+      else if (field === 2 && wire === 2) holes.push(parseCompressedPolygon(r.sub()));
+      else r.skip(wire);
+    }
+    return { pts, holes };
+  }
+
+  function parseCompressedTimezone(r) {
+    const polys = []; let name = '';
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) polys.push(parseCompressedPolygon(r.sub()));
+      else if (field === 2 && wire === 2) name = r.readString();
+      else r.skip(wire);
+    }
+    return { name, polys };
+  }
+
+  function parseCompressedTimezones(buf) {
+    const r = new PBReader(buf);
+    const tzs = []; let version = '';
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 2 && wire === 2) tzs.push(parseCompressedTimezone(r.sub()));
+      else if (field === 3 && wire === 2) version = r.readString();
+      else r.skip(wire);
+    }
+    return { type: 'CompressedTimezones', version, tzs };
+  }
+
+  // ── TopoTimezones ──
+  function parseSharedEdge(r) {
+    let id = 0, pts = [];
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 0) id = r.readVarint();
+      else if (field === 2 && wire === 2) pts.push(parsePoint(r.sub()));
+      else r.skip(wire);
+    }
+    return { id, pts };
+  }
+
+  function parseRingSegment(r) {
+    // oneof content: inline(1), edge_forward(2), edge_reversed(3)
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) {
+        // InlinePoints
+        const sub = r.sub(); const pts = [];
+        while (!sub.done) {
+          const t = sub.readTag();
+          if (t.field === 1 && t.wire === 2) pts.push(parsePoint(sub.sub()));
+          else sub.skip(t.wire);
+        }
+        return { kind: 'inline', pts };
+      } else if (field === 2 && wire === 0) {
+        return { kind: 'fwd', idx: r.readVarint() };
+      } else if (field === 3 && wire === 0) {
+        return { kind: 'rev', idx: r.readVarint() };
+      } else r.skip(wire);
+    }
+    return null;
+  }
+
+  function parseTopoPolygon(r) {
+    const segs = [], holes = [];
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) { const s = parseRingSegment(r.sub()); if (s) segs.push(s); }
+      else if (field === 2 && wire === 2) holes.push(parseTopoPolygon(r.sub()));
+      else r.skip(wire);
+    }
+    return { segs, holes };
+  }
+
+  function parseTopoTimezone(r) {
+    const polys = []; let name = '';
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) polys.push(parseTopoPolygon(r.sub()));
+      else if (field === 2 && wire === 2) name = r.readString();
+      else r.skip(wire);
+    }
+    return { name, polys };
+  }
+
+  function parseTopoTimezones(buf) {
+    const r = new PBReader(buf);
+    const edges = [], tzs = []; let version = '';
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) edges.push(parseSharedEdge(r.sub()));
+      else if (field === 2 && wire === 2) tzs.push(parseTopoTimezone(r.sub()));
+      else if (field === 3 && wire === 2) version = r.readString();
+      else r.skip(wire);
+    }
+    return { type: 'TopoTimezones', version, edges, tzs };
+  }
+
+  // ── CompressedTopoTimezones ──
+  function parseCompressedSharedEdge(r) {
+    let id = 0, pts = [];
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 0) id = r.readVarint();
+      else if (field === 2 && wire === 2) pts = decodePolyline(r.readBytes());
+      else r.skip(wire);
+    }
+    return { id, pts };
+  }
+
+  function parseCompressedRingSegment(r) {
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) {
+        const sub = r.sub(); let pts = [];
+        while (!sub.done) {
+          const t = sub.readTag();
+          if (t.field === 1 && t.wire === 2) pts = decodePolyline(sub.readBytes());
+          else sub.skip(t.wire);
+        }
+        return { kind: 'inline', pts };
+      } else if (field === 2 && wire === 0) {
+        return { kind: 'fwd', idx: r.readVarint() };
+      } else if (field === 3 && wire === 0) {
+        return { kind: 'rev', idx: r.readVarint() };
+      } else r.skip(wire);
+    }
+    return null;
+  }
+
+  function parseCompressedTopoPolygon(r) {
+    const segs = [], holes = [];
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) { const s = parseCompressedRingSegment(r.sub()); if (s) segs.push(s); }
+      else if (field === 2 && wire === 2) holes.push(parseCompressedTopoPolygon(r.sub()));
+      else r.skip(wire);
+    }
+    return { segs, holes };
+  }
+
+  function parseCompressedTopoTimezone(r) {
+    const polys = []; let name = '';
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 2) polys.push(parseCompressedTopoPolygon(r.sub()));
+      else if (field === 2 && wire === 2) name = r.readString();
+      else r.skip(wire);
+    }
+    return { name, polys };
+  }
+
+  function parseCompressedTopoTimezones(buf) {
+    const r = new PBReader(buf);
+    const edges = [], tzs = []; let version = '';
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 2 && wire === 2) edges.push(parseCompressedSharedEdge(r.sub()));
+      else if (field === 3 && wire === 2) tzs.push(parseCompressedTopoTimezone(r.sub()));
+      else if (field === 4 && wire === 2) version = r.readString();
+      else r.skip(wire);
+    }
+    return { type: 'CompressedTopoTimezones', version, edges, tzs };
+  }
+
+  // ── PreindexTimezones ──
+  function parsePreindexTimezones(buf) {
+    const r = new PBReader(buf);
+    const keys = []; let version = '', idxZoom = 0, aggZoom = 0;
+    while (!r.done) {
+      const { field, wire } = r.readTag();
+      if (field === 1 && wire === 0) idxZoom = r.readVarint();
+      else if (field === 2 && wire === 0) aggZoom = r.readVarint();
+      else if (field === 3 && wire === 2) {
+        const sub = r.sub(); let name = '', x = 0, y = 0, z = 0;
+        while (!sub.done) {
+          const t = sub.readTag();
+          if (t.field === 1 && t.wire === 2) name = sub.readString();
+          else if (t.field === 2 && t.wire === 0) x = sub.readVarint();
+          else if (t.field === 3 && t.wire === 0) y = sub.readVarint();
+          else if (t.field === 4 && t.wire === 0) z = sub.readVarint();
+          else sub.skip(t.wire);
+        }
+        keys.push({ name, x, y, z });
+      } else if (field === 4 && wire === 2) version = r.readString();
+      else r.skip(wire);
+    }
+    return { type: 'PreindexTimezones', version, idxZoom, aggZoom, keys };
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 4. Format detection
+  // ──────────────────────────────────────────────────────────────
+  function detectFormat(name) {
+    if (name.endsWith('.compress.topo.bin') || name.endsWith('.topology.compress.topo.bin')) return 'CompressedTopoTimezones';
+    if (name.endsWith('.topo.bin') || name.endsWith('.topology.topo.bin')) return 'TopoTimezones';
+    if (name.endsWith('.reduce.compress.bin') || name.endsWith('.compress.bin')) return 'CompressedTimezones';
+    if (name.endsWith('.preindex.bin')) return 'PreindexTimezones';
+    if (name.endsWith('.bin')) return 'Timezones'; // covers .bin, .reduce.bin, .topology.bin
+    return null;
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 5. Reconstruct geometry from topo segments
+  // ──────────────────────────────────────────────────────────────
+  function buildEdgeMap(edges) {
+    // edges sorted by id, but let's build a fast map
+    const m = {};
+    for (const e of edges) m[e.id] = e.pts;
+    return m;
+  }
+
+  function segmentsToRing(segs, edgeMap) {
+    const pts = [];
+    for (const seg of segs) {
+      if (seg.kind === 'inline') {
+        for (const p of seg.pts) pts.push(p);
+      } else if (seg.kind === 'fwd') {
+        const ep = edgeMap[seg.idx];
+        if (ep) for (const p of ep) pts.push(p);
+      } else if (seg.kind === 'rev') {
+        const ep = edgeMap[seg.idx];
+        if (ep) for (let i = ep.length - 1; i >= 0; i--) pts.push(ep[i]);
+      }
+    }
+    return pts;
+  }
+
+  function topoPolyToCoords(poly, edgeMap) {
+    const exterior = segmentsToRing(poly.segs, edgeMap);
+    const holes = poly.holes.map(h => segmentsToRing(h.segs, edgeMap));
+    return { pts: exterior, holes: holes.map(h => ({ pts: h, holes: [] })) };
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 6. Tile → bounding box (PreindexTimezones)
+  // ──────────────────────────────────────────────────────────────
+  function tile2lng(x, z) { return x / Math.pow(2, z) * 360 - 180; }
+  function tile2lat(y, z) {
+    const n = Math.PI - 2 * Math.PI * y / Math.pow(2, z);
+    return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  }
+  function tileBounds(x, y, z) {
+    return [[tile2lng(x, z), tile2lat(y + 1, z)],
+            [tile2lng(x + 1, z), tile2lat(y + 1, z)],
+            [tile2lng(x + 1, z), tile2lat(y, z)],
+            [tile2lng(x, z), tile2lat(y, z)]];
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 7. Ring to closed GeoJSON coords
+  // ──────────────────────────────────────────────────────────────
+  function closeRing(pts) {
+    if (!pts.length) return pts;
+    const ring = pts.map(p => Array.isArray(p) ? p : [p[0], p[1]]);
+    const f = ring[0], l = ring[ring.length - 1];
+    if (f[0] !== l[0] || f[1] !== l[1]) ring.push([f[0], f[1]]);
+    return ring;
+  }
+
+  function polyToGeoJSONCoords(poly) {
+    const rings = [closeRing(poly.pts)];
+    for (const hole of poly.holes) rings.push(closeRing(hole.pts));
+    return rings;
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 8. Convert parsed data → { timezones: [{name, features}] }
+  // ──────────────────────────────────────────────────────────────
+  function dataToTzGroups(parsed) {
+    const fmt = parsed.type;
+
+    if (fmt === 'Timezones') {
+      return parsed.tzs.map(tz => ({
+        name: tz.name,
+        features: tz.polys.map(poly => ({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: polyToGeoJSONCoords(poly) },
+          properties: { name: tz.name },
+        })),
+      }));
+    }
+
+    if (fmt === 'CompressedTimezones') {
+      return parsed.tzs.map(tz => ({
+        name: tz.name,
+        features: tz.polys.map(poly => ({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: polyToGeoJSONCoords(poly) },
+          properties: { name: tz.name },
+        })),
+      }));
+    }
+
+    if (fmt === 'TopoTimezones' || fmt === 'CompressedTopoTimezones') {
+      const edgeMap = buildEdgeMap(parsed.edges);
+      return parsed.tzs.map(tz => ({
+        name: tz.name,
+        features: tz.polys.map(poly => {
+          const coords = topoPolyToCoords(poly, edgeMap);
+          return {
+            type: 'Feature',
+            geometry: { type: 'Polygon', coordinates: polyToGeoJSONCoords(coords) },
+            properties: { name: tz.name },
+          };
+        }),
+      }));
+    }
+
+    if (fmt === 'PreindexTimezones') {
+      // Group tiles by timezone name
+      const byName = {};
+      for (const k of parsed.keys) {
+        if (!byName[k.name]) byName[k.name] = [];
+        byName[k.name].push(k);
+      }
+      return Object.entries(byName).map(([name, tiles]) => ({
+        name,
+        features: tiles.map(({ x, y, z }) => ({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [closeRing(tileBounds(x, y, z))] },
+          properties: { name },
+        })),
+      }));
+    }
+
+    return [];
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 9. Color palette
+  // ──────────────────────────────────────────────────────────────
+  const PALETTE = [
+    '#f87171','#fb923c','#fbbf24','#a3e635','#34d399',
+    '#22d3ee','#60a5fa','#a78bfa','#f472b6','#e879f9',
+    '#86efac','#67e8f9','#fde68a','#c4b5fd','#fca5a5',
+    '#fdba74','#99f6e4','#bae6fd','#d9f99d','#fecdd3',
+  ];
+  function colorFor(i) { return PALETTE[i % PALETTE.length]; }
+  function hexToRgba(hex, a) {
+    const r = parseInt(hex.slice(1,3),16), g = parseInt(hex.slice(3,5),16), b = parseInt(hex.slice(5,7),16);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 10. Rendering state
+  // ──────────────────────────────────────────────────────────────
+  let layerGroup = L.layerGroup().addTo(map);
+  let tzGroups = [];
+  let activeIdx = -1;
+
+  function clearMap() { layerGroup.clearLayers(); tzGroups = []; activeIdx = -1; }
+
+  function renderGroups(groups) {
+    clearMap();
+    tzGroups = groups;
+    groups.forEach((grp, i) => {
+      const hex = colorFor(i);
+      const lyr = L.geoJSON({ type: 'FeatureCollection', features: grp.features }, {
+        style: {
+          color: hex,
+          weight: 1,
+          fillColor: hex,
+          fillOpacity: 0.18,
+          opacity: 0.7,
+        },
+        onEachFeature(feat, layer) {
+          layer.bindTooltip(feat.properties.name, { className: 'tz-tooltip', sticky: true });
+          layer.on('click', () => selectTz(i));
+        },
+      });
+      grp._layer = lyr;
+      grp._color = hex;
+      layerGroup.addLayer(lyr);
+    });
+  }
+
+  function selectTz(idx) {
+    if (activeIdx === idx) return;
+    // Reset old
+    if (activeIdx >= 0 && tzGroups[activeIdx]?._layer) {
+      const h = colorFor(activeIdx);
+      tzGroups[activeIdx]._layer.setStyle({ fillOpacity: 0.18, weight: 1, opacity: 0.7 });
+    }
+    activeIdx = idx;
+    if (idx >= 0 && tzGroups[idx]?._layer) {
+      tzGroups[idx]._layer.setStyle({ fillOpacity: 0.4, weight: 2, opacity: 1 });
+      tzGroups[idx]._layer.bringToFront();
+      try { map.fitBounds(tzGroups[idx]._layer.getBounds(), { padding: [40, 40], maxZoom: 12 }); } catch(_) {}
+    }
+    // Sidebar highlight
+    document.querySelectorAll('.tz-item').forEach((el, i) => {
+      el.classList.toggle('active', i === idx);
+    });
+    // Scroll into view
+    const items = document.querySelectorAll('.tz-item');
+    if (items[idx]) items[idx].scrollIntoView({ block: 'nearest' });
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 11. Sidebar list
+  // ──────────────────────────────────────────────────────────────
+  function buildList(groups, filter = '') {
+    const list = document.getElementById('tz-list');
+    list.innerHTML = '';
+    const lc = filter.toLowerCase();
+    groups.forEach((grp, i) => {
+      if (lc && !grp.name.toLowerCase().includes(lc)) return;
+      const el = document.createElement('div');
+      el.className = 'tz-item';
+      el.dataset.idx = i;
+      el.innerHTML = `
+        <span class="tz-dot" style="background:${grp._color || colorFor(i)}"></span>
+        <span class="tz-name" title="${grp.name}">${grp.name}</span>
+        <span class="tz-count">${grp.features.length}</span>`;
+      el.addEventListener('click', () => selectTz(i));
+      list.appendChild(el);
+    });
+  }
+
+  document.getElementById('search').addEventListener('input', e => {
+    buildList(tzGroups, e.target.value);
+  });
+
+  // ──────────────────────────────────────────────────────────────
+  // 12. File info panel
+  // ──────────────────────────────────────────────────────────────
+  function setFileInfo({ name, format, version, tzCount, polyCount }) {
+    document.getElementById('fi-name').textContent    = name    || '—';
+    document.getElementById('fi-name').title          = name    || '';
+    document.getElementById('fi-format').textContent  = format  || '—';
+    document.getElementById('fi-version').textContent = version || '—';
+    document.getElementById('fi-tz-count').textContent   = tzCount   != null ? tzCount.toLocaleString()   : '—';
+    document.getElementById('fi-poly-count').textContent = polyCount != null ? polyCount.toLocaleString() : '—';
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 13. Main processing
+  // ──────────────────────────────────────────────────────────────
+  async function processFile(file) {
+    const overlay = document.getElementById('drop-overlay');
+    const loading = document.getElementById('loading');
+    overlay.classList.add('hidden');
+    loading.style.display = 'block';
+    document.getElementById('loading-msg').textContent = 'Reading file…';
+
+    try {
+      const buf = await file.arrayBuffer();
+      const fmt = detectFormat(file.name);
+      if (!fmt) throw new Error(`Unrecognised file extension: ${file.name}`);
+
+      document.getElementById('loading-msg').textContent = `Parsing ${fmt}…`;
+      // Yield to let browser repaint
+      await new Promise(r => setTimeout(r, 0));
+
+      let parsed;
+      if (fmt === 'Timezones') parsed = parseTimezones(new Uint8Array(buf));
+      else if (fmt === 'CompressedTimezones') parsed = parseCompressedTimezones(new Uint8Array(buf));
+      else if (fmt === 'TopoTimezones') parsed = parseTopoTimezones(new Uint8Array(buf));
+      else if (fmt === 'CompressedTopoTimezones') parsed = parseCompressedTopoTimezones(new Uint8Array(buf));
+      else if (fmt === 'PreindexTimezones') parsed = parsePreindexTimezones(new Uint8Array(buf));
+
+      document.getElementById('loading-msg').textContent = 'Building geometry…';
+      await new Promise(r => setTimeout(r, 0));
+
+      const groups = dataToTzGroups(parsed);
+
+      document.getElementById('loading-msg').textContent = 'Rendering…';
+      await new Promise(r => setTimeout(r, 0));
+
+      renderGroups(groups);
+      buildList(groups);
+
+      const polyCount = groups.reduce((s, g) => s + g.features.length, 0);
+      setFileInfo({
+        name: file.name,
+        format: fmt,
+        version: parsed.version || '—',
+        tzCount: groups.length,
+        polyCount,
+      });
+
+      // Zoom to data extent
+      try { map.fitBounds(layerGroup.getBounds(), { padding: [20, 20] }); } catch(_) {}
+
+    } catch (err) {
+      alert(`Error: ${err.message}`);
+      overlay.classList.remove('hidden');
+    } finally {
+      loading.style.display = 'none';
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 14. Drag & drop wiring
+  // ──────────────────────────────────────────────────────────────
+  const mapWrap = document.getElementById('map-wrap');
+  const overlay = document.getElementById('drop-overlay');
+
+  mapWrap.addEventListener('dragover', e => { e.preventDefault(); overlay.classList.add('drag-over'); });
+  mapWrap.addEventListener('dragleave', e => { if (!mapWrap.contains(e.relatedTarget)) overlay.classList.remove('drag-over'); });
+  mapWrap.addEventListener('drop', e => {
+    e.preventDefault();
+    overlay.classList.remove('drag-over');
+    const file = e.dataTransfer?.files?.[0];
+    if (file) processFile(file);
+  });
+
+  // Also allow dropping anywhere on the body when overlay is hidden
+  document.body.addEventListener('dragover', e => e.preventDefault());
+  document.body.addEventListener('drop', e => {
+    e.preventDefault();
+    const file = e.dataTransfer?.files?.[0];
+    if (file) processFile(file);
+  });
+
+  // Open file button
+  const fileInput = document.getElementById('file-input');
+  document.getElementById('open-btn').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', e => {
+    const file = e.target.files?.[0];
+    if (file) processFile(file);
+    fileInput.value = '';
+  });
+  </script>
+</body>
+</html>
