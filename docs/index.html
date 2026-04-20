@@ -125,6 +125,26 @@
     .leaflet-control-attribution { background: rgba(15,15,26,0.75) !important; color: #4b5563 !important; font-size: 9px !important; }
     .leaflet-control-attribution a { color: #6b7280 !important; }
 
+    /* Multi-timezone popup */
+    .multi-tz-popup .leaflet-popup-content-wrapper {
+      background: #12121f; border: 1px solid #2d2d4e; border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5); padding: 0; overflow: hidden;
+    }
+    .multi-tz-popup .leaflet-popup-tip-container { display: none; }
+    .multi-tz-popup .leaflet-popup-content { margin: 0; }
+    .popup-tz-header {
+      padding: 8px 12px; font-size: 10px; font-weight: 700; color: #6b7280;
+      letter-spacing: 0.06em; text-transform: uppercase; border-bottom: 1px solid #1e1e3a;
+    }
+    .popup-tz-item {
+      display: flex; align-items: center; gap: 8px;
+      padding: 7px 12px; cursor: pointer; font-size: 12px; color: #d1d5db;
+      transition: background 0.1s; border-bottom: 1px solid #1e1e3a;
+    }
+    .popup-tz-item:last-child { border-bottom: none; }
+    .popup-tz-item:hover { background: #1e1e3a; color: #c4b5fd; }
+    .popup-tz-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+
     #file-input { display: none; }
   </style>
 </head>
@@ -826,6 +846,78 @@
     const file = e.target.files?.[0];
     if (file) processFile(file);
     fileInput.value = '';
+  });
+
+  // ──────────────────────────────────────────────────────────────
+  // 15. Point-in-polygon (ray casting) for multi-timezone detection
+  // ──────────────────────────────────────────────────────────────
+  function raycastRing(px, py, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi))
+        inside = !inside;
+    }
+    return inside;
+  }
+
+  function pointInGeoJSONPolygon(lng, lat, coordinates) {
+    // coordinates[0] = exterior ring, coordinates[1..] = holes
+    if (!raycastRing(lng, lat, coordinates[0])) return false;
+    for (let i = 1; i < coordinates.length; i++) {
+      if (raycastRing(lng, lat, coordinates[i])) return false;
+    }
+    return true;
+  }
+
+  function tzGroupsAtPoint(lng, lat) {
+    return tzGroups.map((grp, i) => ({ grp, i })).filter(({ grp }) =>
+      grp.features.some(feat =>
+        feat.geometry.type === 'Polygon' &&
+        pointInGeoJSONPolygon(lng, lat, feat.geometry.coordinates)
+      )
+    );
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 16. Map click → show all overlapping timezones
+  // ──────────────────────────────────────────────────────────────
+  let multiPopup = null;
+
+  map.on('click', e => {
+    if (!tzGroups.length) return;
+    const { lng, lat } = e.latlng;
+    const hits = tzGroupsAtPoint(lng, lat);
+    if (hits.length === 0) return;
+
+    if (hits.length === 1) {
+      selectTz(hits[0].i);
+      return;
+    }
+
+    // Multiple timezones — show popup list
+    const rows = hits.map(({ grp, i }) =>
+      `<div class="popup-tz-item" data-idx="${i}">
+         <span class="popup-tz-dot" style="background:${grp._color || colorFor(i)}"></span>
+         ${grp.name}
+       </div>`
+    ).join('');
+
+    const content = `<div class="popup-tz-header">${hits.length} timezones here</div>${rows}`;
+    const div = document.createElement('div');
+    div.innerHTML = content;
+    div.querySelectorAll('.popup-tz-item').forEach(el => {
+      el.addEventListener('click', () => {
+        selectTz(+el.dataset.idx);
+        if (multiPopup) { multiPopup.remove(); multiPopup = null; }
+      });
+    });
+
+    if (multiPopup) multiPopup.remove();
+    multiPopup = L.popup({ className: 'multi-tz-popup', closeButton: true, offset: [0, -4] })
+      .setLatLng(e.latlng)
+      .setContent(div)
+      .openOn(map);
   });
   </script>
 </body>
